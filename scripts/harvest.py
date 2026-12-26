@@ -15,6 +15,7 @@ Outputs (in --out, default docs/data):
   trails.geojson  recent trajectory of each friend
   track.geojson   the current voyage track and ship position
   summary.json    counts, ship position, config, sources, timestamps
+  profile_files.json  recent profile file paths per friend (for profiles.py)
 """
 import argparse
 import gzip
@@ -49,6 +50,7 @@ FLOAT_TYPE = {
 }
 
 CYCLE_RE = re.compile(r"_(\d+)D?\.nc$")
+DESCENDING_RE = re.compile(r"_\d+D\.nc$")
 R_EARTH_KM = 6371.0088
 
 
@@ -191,7 +193,7 @@ def scan_profiles(path, cfg, now):
         if lat > box["lat_max"] or lon < box["lon_min"] or lon > box["lon_max"]:
             continue
         m = CYCLE_RE.search(fpath)
-        region.setdefault(wmo, []).append((date, lon, lat, int(m.group(1)) if m else None))
+        region.setdefault(wmo, []).append((date, lon, lat, int(m.group(1)) if m else None, fpath))
     log("profile index rows:", n, "floats:", len(stats), "floats in box:", len(region))
     return stats, region
 
@@ -260,7 +262,7 @@ def main():
     friends = []
     for wmo, profs in region.items():
         profs.sort()
-        date, lon, lat, cycle = profs[-1]
+        date, lon, lat, cycle, _ = profs[-1]
         if date < t_active:
             continue
         in_aat = aat["lon_min"] <= lon <= aat["lon_max"] and lat <= aat["lat_max"]
@@ -343,6 +345,15 @@ def main():
                       "coordinates": [[r5(p[1]), r5(p[2])] for p in region[r["wmo"]]]},
          "properties": {"wmo": r["wmo"]}}
         for r in friends if len(region[r["wmo"]]) > 1]})
+
+    # the most recent ascending profile files per float, for scripts/profiles.py
+    n_prof = cfg.get("profiles_per_float", 3)
+    pf = {}
+    for r in friends:
+        asc = [p for p in region[r["wmo"]] if not DESCENDING_RE.search(p[4])]
+        pf[r["wmo"]] = [{"file": p[4], "date": iso(argo_dt(p[0])), "cycle": p[3],
+                         "lon": r5(p[1]), "lat": r5(p[2])} for p in asc[-n_prof:]]
+    dump("profile_files.json", {"generated": iso(now), "floats": pf})
 
     dump("track.geojson", {"type": "FeatureCollection", "features": [
         {"type": "Feature",

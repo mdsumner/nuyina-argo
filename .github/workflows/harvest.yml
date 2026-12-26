@@ -23,6 +23,11 @@ jobs:
           python-version: "3.12"
       - name: Harvest Argo floats near the Nuyina
         run: python scripts/harvest.py
+      - name: Fetch recent profiles and match MUR SST
+        continue-on-error: true
+        run: |
+          pip install --quiet numpy netCDF4 rasterio
+          python scripts/profiles.py
       - name: Commit data
         run: |
           git config user.name "github-actions[bot]"

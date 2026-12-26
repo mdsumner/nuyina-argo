@@ -10,6 +10,7 @@
   --rule: #e2e2e2; --land: #e6e6e6; --land-edge: #c4c4c4; --grat: #dcdcdc;
   --aat: #257de0; --track: #f47230; --launched: #00b894;
   --ship: #191919; --sector: #8a8a8a;
+  --p0: #84b9f3; --p1: #338ced; --p2: #0f4a96;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -17,6 +18,7 @@
     --rule: #333333; --land: #2c2c2c; --land-edge: #484848; --grat: #2a2a2a;
     --aat: #338ced; --track: #e76624; --launched: #00a888;
     --ship: #efefef; --sector: #777777;
+    --p0: #1757ac; --p1: #338ced; --p2: #9dc8f7;
   }
 }
 * { box-sizing: border-box; }
@@ -71,6 +73,26 @@ svg#map:active { cursor: grabbing; }
 .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .tablecard { margin-top: 14px; padding: 14px; }
+.profcard { margin-top: 14px; }
+.profcard .head { padding: 14px 14px 0; }
+.profcard .note { margin: 0; color: var(--ink2); font-size: 13px; }
+svg#prof { display: block; width: 100%; height: auto; }
+#prof .axis path, #prof .axis line { stroke: var(--rule); }
+#prof .axis text { fill: var(--ink2); font-size: 11px; }
+#prof .gridline { stroke: var(--grat); stroke-width: 1; }
+#prof .ptitle { fill: var(--ink); font-size: 12px; font-weight: 600; }
+#prof .atitle { fill: var(--ink2); font-size: 11px; }
+#prof .pline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#prof .one { stroke: var(--ink2); stroke-width: 1; stroke-dasharray: 4 3; }
+#prof .bg { fill: var(--ink2); opacity: 0.35; }
+#prof .ring { stroke: var(--surface); stroke-width: 2; }
+#prof .cross { stroke: var(--ink2); stroke-width: 1; pointer-events: none; }
+#prof .over { fill: transparent; }
+#prof .sc { cursor: pointer; }
+#ptip { position: absolute; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.4;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15); display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#ptip .dot { width: 8px; height: 8px; margin-right: 5px; }
 .tablescroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
@@ -107,6 +129,18 @@ footer { margin-top: 18px; font-size: 12px; color: var(--ink2); max-width: 90ch;
     <div class="card" id="detail"><h2>Float</h2><p style="color:var(--ink2);margin:0">Select a float on the map or in the table.</p></div>
   </div>
 
+  <div class="card profcard">
+    <div class="head">
+      <h2 id="proftitle">Recent profiles</h2>
+      <p class="note" id="profnote">Select a float to see its latest profiles.</p>
+    </div>
+    <div class="mapwrap" id="profwrap">
+      <svg id="prof" viewBox="0 0 960 360" role="img" aria-label="Temperature and salinity profiles of the selected float, and float temperature against MUR sea surface temperature"></svg>
+      <div id="ptip"></div>
+    </div>
+    <div class="legend" id="proflegend"></div>
+  </div>
+
   <div class="card tablecard">
     <h2>All nearby floats, nearest to the ship first</h2>
     <div class="tablescroll"><table id="table"></table></div>
@@ -116,6 +150,10 @@ footer { margin-top: 18px; font-size: 12px; color: var(--ink2); max-width: 90ch;
     <p>Float positions come from the Argo GDAC global profile index; the ship track comes from
       <a href="https://github.com/mdsumner/nuyina-underway">mdsumner/nuyina-underway</a>. A float's position is its
       most recent surfacing, usually within the last 10 days, so the float itself has drifted since.
+      Profiles are read from the GDAC single-cycle files (adjusted values where the profile has them, good QC flags only).
+      MUR SST is the GHRSST MUR v4.1 daily foundation temperature analysis, sampled at each profile's position and UTC date from the
+      <a href="https://australianantarcticdivision.github.io/ghrsst-cogger/">ausantarctic/ghrsst-mur-v2</a> COGs on Source Cooperative;
+      it lags a day or two, so the newest profiles may have no match yet.
       "Probably launched this voyage" is inferred: the float's first ever profile is after the voyage began and
       close to where the ship had been. Floats under sea ice may not report a position and will be missing.</p>
     <p>These data were collected and made freely available by the International Argo Program and the national
@@ -147,6 +185,7 @@ footer { margin-top: 18px; font-size: 12px; color: var(--ink2); max-width: 90ch;
   var tip = d3.select("#tip");
   var statusEl = document.getElementById("status");
   var selected = null;
+  var MUR = null;
 
   function el(tag, text, cls) {
     var e = document.createElement(tag);
@@ -171,8 +210,10 @@ footer { margin-top: 18px; font-size: 12px; color: var(--ink2); max-width: 90ch;
 
   Promise.all([
     getJSON("data/summary.json"), getJSON("data/floats.geojson"),
-    getJSON("data/trails.geojson"), getJSON("data/track.geojson")
+    getJSON("data/trails.geojson"), getJSON("data/track.geojson"),
+    getJSON("data/mur_compare.json").catch(function () { return null; })
   ]).then(function (d) {
+    MUR = d[4];
     return getJSON(LAND_URL).then(
       function (land) { build(d[0], d[1], d[2], d[3], land); },
       function () { build(d[0], d[1], d[2], d[3], null); });
@@ -355,6 +396,7 @@ footer { margin-top: 18px; font-size: 12px; color: var(--ink2); max-width: 90ch;
       if (sg) sg.raise();
       d3.selectAll("#table tbody tr").classed("sel", function () { return this.dataset.wmo === wmo; });
       drawTrails();
+      drawProfiles(wmo);
       var box = document.getElementById("detail");
       box.innerHTML = "";
       if (!wmo) {
@@ -444,7 +486,191 @@ footer { margin-top: 18px; font-size: 12px; color: var(--ink2); max-width: 90ch;
       var tr = el("tr"), td = el("td", "No floats matched in the latest harvest."); td.colSpan = heads.length;
       tr.appendChild(td); tb.appendChild(tr);
     }
+    // ---- profiles and MUR comparison ----
+    var psvg = d3.select("#prof"), ptip = d3.select("#ptip");
+    var PCOL = ["var(--p0)", "var(--p1)", "var(--p2)"];
+    var PT = 30, PB = 316, PANELS = [[56, 300], [372, 616], [708, 932]];
+    var f2 = d3.format(".2f"), sgn = d3.format("+.2f");
+    var profReq = 0;
+
+    function ptipAt(ev, lines) {
+      var n = ptip.node();
+      n.innerHTML = "";
+      lines.forEach(function (l) {
+        var row = el("div");
+        if (l[0]) { var dd = el("span", null, "dot"); dd.style.background = l[0]; row.appendChild(dd); }
+        row.appendChild(el(l[2] ? "b" : "span", l[1]));
+        n.appendChild(row);
+      });
+      ptip.style("display", "block");
+      var box = document.getElementById("profwrap").getBoundingClientRect();
+      var x = ev.clientX - box.left + 14, y = ev.clientY - box.top + 14;
+      if (x + n.offsetWidth > box.width - 6) x = ev.clientX - box.left - n.offsetWidth - 14;
+      if (y + n.offsetHeight > box.height - 6) y = ev.clientY - box.top - n.offsetHeight - 14;
+      ptip.style("left", Math.max(4, x) + "px").style("top", Math.max(4, y) + "px");
+    }
+
+    function axes(g, x, y, panel, title, xt, yt) {
+      g.append("g").attr("class", "axis").attr("transform", "translate(0," + PB + ")")
+        .call(d3.axisBottom(x).ticks(5).tickSizeOuter(0));
+      g.append("g").attr("class", "axis").attr("transform", "translate(" + panel[0] + ",0)")
+        .call(d3.axisLeft(y).ticks(6).tickSizeOuter(0));
+      y.ticks(6).forEach(function (t) {
+        g.append("line").attr("class", "gridline").attr("x1", panel[0]).attr("x2", panel[1])
+          .attr("y1", y(t)).attr("y2", y(t));
+      });
+      g.append("text").attr("class", "ptitle").attr("x", panel[0]).attr("y", 16).text(title);
+      g.append("text").attr("class", "atitle").attr("x", (panel[0] + panel[1]) / 2).attr("y", PB + 34)
+        .attr("text-anchor", "middle").text(xt);
+      if (yt) g.append("text").attr("class", "atitle").attr("transform", "translate(" + (panel[0] - 40) + "," + (PT + PB) / 2 + ") rotate(-90)")
+        .attr("text-anchor", "middle").text(yt);
+    }
+
+    function drawScatter(wmo, profs) {
+      var g = psvg.append("g"), panel = PANELS[2];
+      var rows = MUR && MUR.rows ? MUR.rows : [];
+      if (!rows.length) {
+        g.append("text").attr("class", "ptitle").attr("x", panel[0]).attr("y", 16).text("Float vs MUR SST");
+        g.append("text").attr("class", "atitle").attr("x", panel[0]).attr("y", 40).text("No MUR matches yet.");
+        return;
+      }
+      var all = rows.map(function (r) { return r.float_temp; }).concat(rows.map(function (r) { return r.mur_sst; }));
+      var dom = d3.scaleLinear().domain(d3.extent(all)).nice().domain();
+      var x = d3.scaleLinear().domain(dom).range([panel[0], panel[1]]);
+      var y = d3.scaleLinear().domain(dom).range([PB, PT]);
+      axes(g, x, y, panel, "Float vs MUR SST", "MUR SST (deg C)", "Float near-surface (deg C)");
+      g.append("line").attr("class", "one").attr("x1", x(dom[0])).attr("y1", y(dom[0])).attr("x2", x(dom[1])).attr("y2", y(dom[1]));
+      var colBy = {};
+      (profs || []).forEach(function (p, i) { colBy[p.cycle] = PCOL[PCOL.length - profs.length + i]; });
+      function tipRow(ev, r) {
+        ptipAt(ev, [[null, "WMO " + r.wmo + ", cycle " + r.cycle, true], [null, r.date.slice(0, 10)],
+          [null, "Float " + f2(r.float_temp) + " C at " + r.float_pres + " dbar"],
+          [null, "MUR " + f2(r.mur_sst) + " C" + (r.mur_err !== null ? " (error " + f2(r.mur_err) + ")" : "")],
+          [null, "Float minus MUR " + sgn(r.float_temp - r.mur_sst) + " C"]]);
+      }
+      rows.filter(function (r) { return r.wmo !== wmo; }).forEach(function (r) {
+        g.append("circle").attr("class", "bg sc").attr("r", 3.5).attr("cx", x(r.mur_sst)).attr("cy", y(r.float_temp))
+          .on("pointerenter pointermove", function (ev) { tipRow(ev, r); })
+          .on("pointerleave", function () { ptip.style("display", "none"); })
+          .on("click", function () { select(r.wmo); });
+      });
+      rows.filter(function (r) { return r.wmo === wmo; }).forEach(function (r) {
+        g.append("circle").attr("class", "ring sc").attr("r", 6).attr("cx", x(r.mur_sst)).attr("cy", y(r.float_temp))
+          .style("fill", colBy[r.cycle] || "var(--p2)")
+          .on("pointerenter pointermove", function (ev) { tipRow(ev, r); })
+          .on("pointerleave", function () { ptip.style("display", "none"); });
+      });
+      var md = d3.mean(rows, function (r) { return r.float_temp - r.mur_sst; });
+      var sd = d3.deviation(rows, function (r) { return r.float_temp - r.mur_sst; });
+      g.append("text").attr("class", "lbl").attr("x", panel[0] + 8).attr("y", PT + 14)
+        .text("Float minus MUR, n = " + rows.length);
+      g.append("text").attr("class", "lbl").attr("x", panel[0] + 8).attr("y", PT + 28)
+        .text("mean " + sgn(md) + (sd !== undefined ? ", sd " + f2(sd) : "") + " C");
+    }
+
+    function drawProfiles(wmo) {
+      var req = ++profReq;
+      var title = document.getElementById("proftitle"), note = document.getElementById("profnote");
+      var lg = document.getElementById("proflegend");
+      function reset(msg) {
+        psvg.selectAll("*").remove(); lg.innerHTML = ""; ptip.style("display", "none");
+        title.textContent = wmo ? "Recent profiles, float " + wmo : "Recent profiles";
+        note.textContent = msg;
+      }
+      if (!wmo) {
+        reset("Select a float to see its latest profiles. Grey dots: every nearby float's recent profiles against MUR SST.");
+        drawScatter(null, null);
+        return;
+      }
+      getJSON("data/profiles/" + wmo + ".json").then(function (d) {
+        if (req !== profReq) return;
+        var profs = d.profiles.filter(function (p) { return p.pres.length > 1; });
+        if (!profs.length) throw new Error("empty");
+        reset("");
+        var cols = profs.map(function (p, i) { return PCOL[PCOL.length - profs.length + i]; });
+        var last = profs[profs.length - 1];
+        var msg = "Latest " + last.date.slice(0, 10) + " (cycle " + last.cycle + "): " + f2(last.surf_temp) + " C at " + last.surf_pres + " dbar";
+        if (last.mur && last.mur.sst !== null && last.mur.sst !== undefined) {
+          msg += ", MUR SST " + f2(last.mur.sst) + " C, float minus MUR " + sgn(last.surf_temp - last.mur.sst) + " C.";
+        } else { msg += ". No MUR SST for that day yet."; }
+        note.textContent = msg;
+
+        var maxP = d3.max(profs, function (p) { return p.pres[p.pres.length - 1]; });
+        var y = d3.scaleLinear().domain([0, maxP]).nice().range([PT, PB]);
+        var tv = [], sv = [];
+        profs.forEach(function (p) {
+          p.temp.forEach(function (v) { if (v !== null) tv.push(v); });
+          p.psal.forEach(function (v) { if (v !== null) sv.push(v); });
+          if (p.mur && p.mur.sst !== null && p.mur.sst !== undefined) tv.push(p.mur.sst);
+        });
+        var defs = [
+          { key: "temp", panel: PANELS[0], vals: tv, title: "Temperature", xt: "deg C", yt: "Pressure (dbar)" },
+          { key: "psal", panel: PANELS[1], vals: sv, title: "Salinity", xt: "practical salinity", yt: null }
+        ];
+        var crosses = [];
+        defs.forEach(function (df) {
+          var g = psvg.append("g");
+          if (!df.vals.length) {
+            g.append("text").attr("class", "ptitle").attr("x", df.panel[0]).attr("y", 16).text(df.title);
+            g.append("text").attr("class", "atitle").attr("x", df.panel[0]).attr("y", 40).text("No good data.");
+            return;
+          }
+          var x = d3.scaleLinear().domain(d3.extent(df.vals)).nice().range([df.panel[0], df.panel[1]]);
+          axes(g, x, y, df.panel, df.title, df.xt, df.yt);
+          profs.forEach(function (p, i) {
+            var pts = p.pres.map(function (pr, k) { return [p[df.key][k], pr]; });
+            g.append("path").attr("class", "pline").style("stroke", cols[i])
+              .attr("d", d3.line().defined(function (q) { return q[0] !== null; })
+                .x(function (q) { return x(q[0]); }).y(function (q) { return y(q[1]); })(pts));
+            if (df.key === "temp" && p.mur && p.mur.sst !== null && p.mur.sst !== undefined) {
+              g.append("rect").attr("class", "ring").style("fill", cols[i])
+                .attr("x", -5).attr("y", -5).attr("width", 10).attr("height", 10)
+                .attr("transform", "translate(" + x(p.mur.sst) + "," + y(0) + ") rotate(45)");
+            }
+          });
+          crosses.push(g.append("line").attr("class", "cross").attr("x1", df.panel[0]).attr("x2", df.panel[1]).style("display", "none"));
+          g.append("rect").attr("class", "over").attr("x", df.panel[0]).attr("y", PT)
+            .attr("width", df.panel[1] - df.panel[0]).attr("height", PB - PT)
+            .on("pointerenter pointermove", function (ev) {
+              var pr = y.invert(d3.pointer(ev, psvg.node())[1]);
+              crosses.forEach(function (c) { c.attr("y1", y(pr)).attr("y2", y(pr)).style("display", null); });
+              var lines = [[null, Math.round(pr) + " dbar", true]];
+              profs.forEach(function (p, i) {
+                var k = d3.bisectCenter(p.pres, pr);
+                if (Math.abs(p.pres[k] - pr) > 60) return;
+                lines.push([cols[i], p.date.slice(0, 10) + ":  " + (p.temp[k] === null ? "-" : f2(p.temp[k]) + " C") +
+                  ",  " + (p.psal[k] === null ? "-" : d3.format(".3f")(p.psal[k]))]);
+              });
+              ptipAt(ev, lines);
+            })
+            .on("pointerleave", function () {
+              crosses.forEach(function (c) { c.style("display", "none"); }); ptip.style("display", "none");
+            });
+        });
+        drawScatter(wmo, profs);
+
+        function sw2(inner) { return '<svg width="18" height="16" viewBox="-9 -8 18 16" aria-hidden="true">' + inner + "</svg>"; }
+        profs.forEach(function (p, i) {
+          var sp = el("span");
+          sp.innerHTML = sw2('<line x1="-9" x2="9" style="stroke:' + cols[i] + ';stroke-width:2.5"/>');
+          sp.appendChild(el("span", p.date.slice(0, 10) + ", cycle " + p.cycle + (p.data_mode === "D" ? " (delayed mode)" : p.adjusted ? " (adjusted)" : " (real time)")));
+          lg.appendChild(sp);
+        });
+        var s1 = el("span"); s1.innerHTML = sw2('<rect x="-4.5" y="-4.5" width="9" height="9" transform="rotate(45)" style="fill:var(--p2)"/>');
+        s1.appendChild(el("span", "MUR SST on the profile's day, drawn at the surface")); lg.appendChild(s1);
+        var s2 = el("span"); s2.innerHTML = sw2('<circle r="3.5" style="fill:var(--ink2);opacity:0.35"/>');
+        s2.appendChild(el("span", "Other nearby floats (float within " + (MUR ? MUR.surface_max_dbar : 20) + " dbar of the surface)")); lg.appendChild(s2);
+        var s3 = el("span"); s3.innerHTML = sw2('<line x1="-9" x2="9" style="stroke:var(--ink2);stroke-width:1;stroke-dasharray:4 3"/>');
+        s3.appendChild(el("span", "1:1")); lg.appendChild(s3);
+      }).catch(function () {
+        if (req !== profReq) return;
+        reset("No profile data for this float yet.");
+        drawScatter(wmo, null);
+      });
+    }
+
     drawTrails();
+    if (feats.length) select(feats[0].properties.wmo); else drawProfiles(null);
   }
 })();
 </script>

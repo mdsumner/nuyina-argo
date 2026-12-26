@@ -50,8 +50,30 @@ All thresholds are in `config.json`.
 | `trails.geojson` | each float's positions over the last `trail_days` |
 | `track.geojson` | the voyage track and the ship's latest position |
 | `summary.json` | counts, ship position, config and sources used |
+| `profile_files.json` | recent profile file paths per float, input to `profiles.py` |
 
-`.github/workflows/harvest.yml` runs this every 6 hours and commits
+`scripts/profiles.py` (needs numpy, netCDF4, and rasterio for the MUR match)
+then reads `docs/data/profile_files.json` and, for each nearby float:
+
+1. downloads its most recent ascending profiles (`profiles_per_float`,
+   default 3) from the GDAC single-cycle files, skipping any already cached
+2. keeps pressure, temperature and salinity with good QC flags (1, 2, 5, 8),
+   using the adjusted variables when the profile is in adjusted or delayed
+   mode, and thins long profiles to `profile_max_levels`
+3. samples the GHRSST MUR v4.1 daily SST analysis (COGs under
+   `ausantarctic/ghrsst-mur-v2` on Source Cooperative) at each profile's
+   position on its UTC date: `analysed_sst`, `analysis_error`,
+   `sea_ice_fraction`. MUR lags a day or two; unmatched profiles are retried
+   on later runs
+4. writes `docs/data/profiles/<wmo>.json` and `docs/data/mur_compare.json`,
+   the float's shallowest good temperature (when within `surface_max_dbar`,
+   default 20 dbar) against MUR SST for every profile
+
+MUR is a foundation temperature analysis; the float value is a point
+measurement a few dbar down, so the two are not expected to agree exactly,
+least of all near sea ice.
+
+`.github/workflows/harvest.yml` runs both every 6 hours and commits
 `docs/data` when it changes. `docs/index.html` is a static page (d3,
 south polar stereographic) served by GitHub Pages from `/docs`.
 
