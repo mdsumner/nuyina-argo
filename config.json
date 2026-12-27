@@ -2,11 +2,13 @@
   "track_url": "https://github.com/mdsumner/nuyina-underway/releases/download/v0.0.1/nuyina_track_hourly.json",
   "argo_index_urls": [
     "https://data-argo.ifremer.fr/ar_index_global_prof.txt.gz",
-    "https://usgodae.org/pub/outgoing/argo/ar_index_global_prof.txt.gz"
+    "https://usgodae.org/pub/outgoing/argo/ar_index_global_prof.txt.gz",
+    "https://argo-gdac-sandbox.s3.eu-west-3.amazonaws.com/pub/idx/ar_index_global_prof.txt.gz"
   ],
   "argo_synthetic_index_urls": [
     "https://data-argo.ifremer.fr/argo_synthetic-profile_index.txt.gz",
-    "https://usgodae.org/pub/outgoing/argo/argo_synthetic-profile_index.txt.gz"
+    "https://usgodae.org/pub/outgoing/argo/argo_synthetic-profile_index.txt.gz",
+    "https://argo-gdac-sandbox.s3.eu-west-3.amazonaws.com/pub/idx/argo_synthetic-profile_index.txt.gz"
   ],
   "home_port": {
     "name": "Hobart",
@@ -33,6 +35,11 @@
   "profiles_per_float": 3,
   "profile_max_levels": 160,
   "argo_dac_urls": [
+    "https://data-argo.ifremer.fr/dac/",
+    "https://usgodae.org/pub/outgoing/argo/dac/"
+  ],
+  "argo_prof_urls": [
+    "https://argo-gdac-sandbox.s3.eu-west-3.amazonaws.com/pub/dac/",
     "https://data-argo.ifremer.fr/dac/",
     "https://usgodae.org/pub/outgoing/argo/dac/"
   ],

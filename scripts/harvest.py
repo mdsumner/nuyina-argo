@@ -12,7 +12,8 @@ Standard library only. Inputs:
 
 Outputs (in --out, default docs/data):
   floats.geojson  latest position of each friend, with properties
-  trails.geojson  recent trajectory of each friend
+  trails.geojson  recent trajectory of each friend, with the date, cycle and
+                  position QC of each point (new QC comes from trail_qc.py)
   track.geojson   the current voyage track and ship position
   summary.json    counts, ship position, config, sources, timestamps
   profile_files.json  recent profile file paths per friend (for profiles.py)
@@ -66,8 +67,12 @@ def haversine_km(lon1, lat1, lon2, lat2):
     return 2 * R_EARTH_KM * math.asin(min(1.0, math.sqrt(a)))
 
 
-def fetch(urls, dest, timeout=600):
-    """Download the first URL that works to dest. Returns the URL used."""
+def fetch(urls, dest, timeout=60):
+    """Download the first URL that works to dest. Returns the URL used.
+
+    timeout is per connect/read, not for the whole file: a stalled server must
+    not use up the job before the last mirror is tried.
+    """
     last = None
     for url in urls:
         try:
@@ -218,6 +223,26 @@ def scan_parameters(path, wmos):
     return {w: sorted(set(v[1]) - core) for w, v in out.items()}
 
 
+def known_qc(path):
+    """Position QC already in the last trails.geojson, by float and point.
+
+    A point is only recognised with the same date, cycle and position, so a
+    position revised at the GDAC loses its flag and is looked up again.
+    """
+    out = {}
+    try:
+        with open(path) as f:
+            feats = json.load(f)["features"]
+        for ft in feats:
+            p = ft["properties"]
+            for xy, d, c, q in zip(ft["geometry"]["coordinates"], p["date"], p["cycle"], p["position_qc"]):
+                if q is not None:
+                    out[(p["wmo"], d, c, xy[0], xy[1])] = q
+    except (OSError, ValueError, KeyError) as e:
+        log("no position QC carried over:", repr(e))
+    return out
+
+
 def argo_dt(s):
     return datetime.strptime(s, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
 
@@ -339,12 +364,22 @@ def main():
          "properties": {k: v for k, v in r.items() if k not in ("lon", "lat")}}
         for r in friends]})
 
-    dump("trails.geojson", {"type": "FeatureCollection", "features": [
-        {"type": "Feature",
-         "geometry": {"type": "LineString",
-                      "coordinates": [[r5(p[1]), r5(p[2])] for p in region[r["wmo"]]]},
-         "properties": {"wmo": r["wmo"]}}
-        for r in friends if len(region[r["wmo"]]) > 1]})
+    # date, cycle and position_qc run parallel to the coordinates
+    qc = known_qc(os.path.join(args.out, "trails.geojson"))
+    trails = []
+    for r in friends:
+        wmo, profs = r["wmo"], region[r["wmo"]]
+        if len(profs) < 2:
+            continue
+        xy = [[r5(p[1]), r5(p[2])] for p in profs]
+        dates = [iso(argo_dt(p[0])) for p in profs]
+        cycles = [p[3] for p in profs]
+        trails.append({"type": "Feature",
+                       "geometry": {"type": "LineString", "coordinates": xy},
+                       "properties": {"wmo": wmo, "dac": r["dac"], "date": dates, "cycle": cycles,
+                                      "position_qc": [qc.get((wmo, d, c, x, y))
+                                                      for (x, y), d, c in zip(xy, dates, cycles)]}})
+    dump("trails.geojson", {"type": "FeatureCollection", "features": trails})
 
     # the most recent ascending profile files per float, for scripts/profiles.py
     n_prof = cfg.get("profiles_per_float", 3)

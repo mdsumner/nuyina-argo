@@ -28,6 +28,11 @@ jobs:
         run: |
           pip install --quiet numpy netCDF4 rasterio
           python scripts/profiles.py
+      - name: Position quality flags for the trails
+        continue-on-error: true
+        run: |
+          pip install --quiet numpy netCDF4
+          python scripts/trail_qc.py
       - name: Commit data
         run: |
           git config user.name "github-actions[bot]"

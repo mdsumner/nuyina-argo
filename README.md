@@ -36,8 +36,8 @@ All thresholds are in `config.json`.
 
 1. downloads `nuyina_track_hourly.json` and cuts out the current voyage
 2. streams the Argo GDAC global profile index (`ar_index_global_prof.txt.gz`,
-   Ifremer first, US GODAE as fallback) and keeps, per float, whole-of-life
-   facts plus recent positions in a broad search box
+   Ifremer first, then US GODAE, then Argo's daily S3 mirror) and keeps, per
+   float, whole-of-life facts plus recent positions in a broad search box
 3. selects the nearby floats and computes distance to the ship now and the
    closest approach to the voyage track
 4. reads the synthetic profile index for BGC sensor parameters (optional;
@@ -47,7 +47,7 @@ All thresholds are in `config.json`.
 | file | what |
 |---|---|
 | `floats.geojson` | latest position per float, with properties (WMO, group, distances, cycle, float type, institution, DAC, BGC parameters) |
-| `trails.geojson` | each float's positions over the last `trail_days` |
+| `trails.geojson` | each float's positions over the last `trail_days`; `date`, `cycle` and `position_qc` are arrays parallel to the coordinates |
 | `track.geojson` | the voyage track and the ship's latest position |
 | `summary.json` | counts, ship position, config and sources used |
 | `profile_files.json` | recent profile file paths per float, input to `profiles.py` |
@@ -69,11 +69,20 @@ then reads `docs/data/profile_files.json` and, for each nearby float:
    the float's shallowest good temperature (when within `surface_max_dbar`,
    default 20 dbar) against MUR SST for every profile
 
+`scripts/trail_qc.py` (needs numpy, netCDF4) fills in `position_qc` in
+`trails.geojson`, which the profile index does not carry. The flag is Argo
+reference table 2: 1 good, 2 probably good, 3 probably bad, 4 bad, 8 estimated
+(interpolated, as under sea ice); null where not known yet. `harvest.py` keeps
+the flags already found, and this script reads a float's multi-profile file
+(`<wmo>_prof.nc`, a few MB, from the GDAC's public S3 mirror first) only when a
+recent point has none. The mirror is refreshed daily, so the newest point can
+be null for a day or so.
+
 MUR is a foundation temperature analysis; the float value is a point
 measurement a few dbar down, so the two are not expected to agree exactly,
 least of all near sea ice.
 
-`.github/workflows/harvest.yml` runs both every 6 hours and commits
+`.github/workflows/harvest.yml` runs all three every 6 hours and commits
 `docs/data` when it changes. `docs/index.html` is a static page (d3,
 south polar stereographic) served by GitHub Pages from `/docs`.
 
